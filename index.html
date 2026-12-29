@@ -115,6 +115,8 @@
 
   <script type="module">
     import * as THREE from 'three';
+    import { GLTFLoader } from 'https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+    import { clone as cloneSkeleton } from 'https://unpkg.com/three@0.170.0/examples/jsm/utils/SkeletonUtils.js';
     import { RoomEnvironment } from 'https://unpkg.com/three@0.170.0/examples/jsm/environments/RoomEnvironment.js';
 
     const FALLBACK_STORY = {
@@ -187,39 +189,59 @@
       const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(2,2);t.colorSpace=THREE.SRGBColorSpace;return t;
     }
     const clothTexture=texture('cloth'), roadTexture=texture('road'), wallTexture=texture('wall');
-    function buildCharacter(cfg, index) {
-      const g=new THREE.Group(), skin=mat(cfg.skinColor||'#d99b72'), shirt=mat(cfg.shirtColor||'#2563eb'), pants=mat(cfg.pantsColor||'#273544'), hair=mat(cfg.hairColor||'#252322');
-      shirt.map=clothTexture; pants.map=clothTexture;
-      const shoe=mat('#282326'), white=mat('#faf8ef'), iris=mat('#30241d'), lip=mat('#753d39');
-      const female=/ibu|bu_|rina|female|wanita/i.test([cfg.id,cfg.name,cfg.gender].join(' '));
-      for(const side of [-1,1]) {
-        mesh(g,ball,pants,side*.14,.48,0,.13,.46,.14);
-        mesh(g,ball,shoe,side*.14,.095,.075,.14,.095,.23);
-      }
-      mesh(g,ball,shirt,0,1.14,0,.34,.44,.20);
-      mesh(g,ball,skin,0,1.53,0,.10,.14,.10);
-      const arms=[];
-      for(const side of [-1,1]){
-        const arm=new THREE.Group();arm.position.set(side*.31,1.40,0);g.add(arm);
-        mesh(arm,ball,shirt,side*.035,-.14,0,.105,.20,.105);
-        mesh(arm,ball,skin,side*.07,-.39,.01,.07,.18,.075);
-        mesh(arm,ball,skin,side*.07,-.57,.02,.08,.105,.055);arm.rotation.z=side*.12;arms.push(arm);
-      }
-      const head=new THREE.Group();head.position.y=1.79;g.add(head);
-      mesh(head,ball,skin,0,0,0,.25,.31,.225);
-      mesh(head,ball,hair,0,.19,-.025,.255,.16,.22);
-      if(female) mesh(head,ball,hair,0,-.08,-.14,.25,.34,.13);
-      for(const side of [-1,1]){
-        mesh(head,ball,skin,side*.245,-.015,0,.045,.075,.035);
-        mesh(head,ball,white,side*.09,.035,.203,.057,.038,.025);
-        mesh(head,ball,iris,side*.09,.035,.226,.023,.027,.01);
-        mesh(head,ball,white,side*.083,.044,.235,.007,.008,.004);
-        const brow=mesh(head,ball,hair,side*.09,.105,.20,.065,.012,.014); brow.rotation.z=-side*.12;
-      }
-      mesh(head,ball,skin,0,-.035,.22,.035,.05,.04);
-      const mouth=mesh(head,ball,lip,0,-.13,.204,.075,.014,.018);
-      const pos=cfg.position||[index?1.25:-1.25,0,.35];g.position.set(...pos);
-      g.userData={id:cfg.id,baseY:pos[1],headGroup:head,leftArm:arms[0],rightArm:arms[1],mouth};return g;
+    function buildCharacter(cfg, index, gltf) {
+      // SkeletonUtils gives each copy its own bones; material clones prevent color leakage.
+      const model = cloneSkeleton(gltf.scene);
+      model.traverse((node) => {
+        if (!node.isMesh) return;
+        node.castShadow = true;
+        node.receiveShadow = true;
+        const tint = (material) => {
+          const copy = material.clone();
+          if (copy.name === 'Main') copy.color.set(cfg.shirtColor || '#2563eb');
+          return copy;
+        };
+        node.material = Array.isArray(node.material) ? node.material.map(tint) : tint(node.material);
+      });
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const scale = 1.9 / (box.max.y - box.min.y);
+      model.scale.setScalar(scale);
+      model.position.y = -box.min.y * scale;
+      const character = new THREE.Group();
+      character.add(model);
+      character.position.set(...(cfg.position || [index ? 1.25 : -1.25, 0, .35]));
+      const mixer = new THREE.AnimationMixer(model);
+      const actions = Object.fromEntries(gltf.animations.map(clip => [clip.name, mixer.clipAction(clip)]));
+      character.userData = { id: cfg.id, mixer, actions, currentAction: null };
+      return character;
+    }
+
+    function playAnimation(character, name) {
+      const data = character.userData;
+      const next = data.actions[name] || data.actions.Idle;
+      if (!next) return;
+      if (data.currentAction) data.currentAction.fadeOut(0.25);
+      next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+      next.setLoop(name === 'Idle' || name === 'Walking' ? THREE.LoopRepeat : THREE.LoopOnce, name === 'Idle' || name === 'Walking' ? Infinity : 1);
+      next.clampWhenFinished = name !== 'Idle' && name !== 'Walking';
+      next.fadeIn(0.25).play();
+      data.currentAction = next;
+    }
+
+    function animationForScene(scene) {
+      const explicit = String(scene.animation || scene.action || '').toLowerCase();
+      const available = ['Idle', 'Walking', 'Yes', 'No', 'Wave', 'Punch', 'Jump'];
+      const named = available.find(name => name.toLowerCase() === explicit);
+      if (named) return named;
+      const text = [scene.emotion, scene.emosi, scene.dialogue, scene.subtitle, scene.narration].filter(Boolean).join(' ').toLowerCase();
+      if (/marah|kesal|geram|angry|pukul|tinju/.test(text)) return 'Punch';
+      if (/terkejut|kaget|senang sekali|surprised/.test(text)) return 'Jump';
+      if (/jalan|berjalan|pergi|geser|walk/.test(text)) return 'Walking';
+      if (/halo|hai|panggil|sapa|wave/.test(text)) return 'Wave';
+      if (/tidak|bukan|jangan|nggak|enggak|no\b/.test(text)) return 'No';
+      if (/ya|baik|setuju|maaf|yes\b/.test(text)) return 'Yes';
+      return 'Yes';
     }
     function buildNeighborhood(scene) {
       const ground=mesh(scene,new THREE.BoxGeometry(36,.1,36),mat('#708552'),0,-.08,0);
@@ -299,10 +321,20 @@
         ? story.characters.slice(0, 2)
         : FALLBACK_STORY.characters;
 
+      // Load the checked-in GLB before announcing readiness to the capture pipeline.
+      const gltf = await new GLTFLoader().loadAsync('./assets/character.glb');
       const characters = charConfigs.map((cfg, idx) => {
-        const mesh = buildCharacter(cfg, idx);
-        scene.add(mesh);
-        return mesh;
+        const character = buildCharacter(cfg, idx, gltf);
+        scene.add(character);
+        character.userData.mixer.addEventListener('finished', (event) => {
+          if (event.action === character.userData.currentAction) playAnimation(character, 'Idle');
+        });
+        playAnimation(character, 'Idle');
+        return character;
+      });
+      characters.forEach((character, index) => {
+        const other = characters[1 - index];
+        character.rotation.y = Math.atan2(other.position.x - character.position.x, other.position.z - character.position.z);
       });
 
       const scenes = Array.isArray(story.scenes) && story.scenes.length > 0
@@ -338,7 +370,9 @@
       const ambTarget = new THREE.Color();
 
       let startTime = performance.now();
-      window.__START_SCENE__ = () => { startTime = performance.now(); };
+      let previousTime = startTime;
+      let previousScene = null;
+      window.__START_SCENE__ = () => { startTime = performance.now(); previousTime = startTime; previousScene = null; };
       window.__SCENE_READY__ = true;
 
       function animate(now) {
@@ -349,23 +383,33 @@
         const progress = Math.min(1, Math.max(0, (elapsed - active.start) / active.duration));
         const eased = progress * progress * (3 - 2 * progress);
 
+        const delta = Math.min(0.1, Math.max(0, (now - previousTime) / 1000));
+        previousTime = now;
+        if (active !== previousScene) {
+          characters.forEach(character => playAnimation(character,
+            character.userData.id === active.speaker ? animationForScene(active) : 'Idle'));
+          previousScene = active;
+        }
+        characters.forEach(character => character.userData.mixer.update(delta));
+
         // Subtitle & speaker UI
         speakerTag.textContent = active.speakerName || active.speaker || 'Narasi';
         subtitleBox.textContent = active.dialogue || active.subtitle || active.narration || '';
 
         // Dynamic camera interpolation
-        const fromArr = [0, 2.35, 8.5];
-        const toArr = [0, 2.2, 8.1];
-        const lookArr = [0, 1.05, 0.2];
-
-        camFrom.set(fromArr[0], fromArr[1], fromArr[2]);
-        camTo.set(toArr[0], toArr[1], toArr[2]);
+        const speaker = characters.find(character => character.userData.id === active.speaker);
+        const fromArr = active.camera?.from || [0, 2.35, 8.5];
+        const toArr = active.camera?.to || [0, 2.2, 6.2];
+        camFrom.fromArray(fromArr);
+        camTo.fromArray(toArr);
         camTarget.lerpVectors(camFrom, camTo, eased);
+        if (speaker) camTarget.x = THREE.MathUtils.lerp(camTarget.x, speaker.position.x, 0.35);
         camTarget.x += Math.sin(now * 0.0012) * 0.05;
         camTarget.y += Math.cos(now * 0.0015) * 0.03;
-
-        camera.position.lerp(camTarget, 0.12);
-        camera.lookAt(lookArr[0], lookArr[1], lookArr[2]);
+        camera.position.lerp(camTarget, 1 - Math.exp(-4 * delta));
+        const look = active.camera?.lookAt || [0, 1.15, 0.2];
+        const lookX = speaker ? THREE.MathUtils.lerp(look[0], speaker.position.x, 0.65) : look[0];
+        camera.lookAt(lookX, look[1], look[2]);
 
         // Lighting transitions
         if (active.lighting?.background) {
@@ -380,30 +424,13 @@
 
         if (Number.isFinite(active.lighting?.sunIntensity)) sunLight.intensity += (active.lighting.sunIntensity - sunLight.intensity) * 0.05;
 
-        // Character idle & speaking animations
-        const t = now * 0.005;
-        characters.forEach((char, idx) => {
-          const isSpeaking = active.speaker === char.userData.id;
-          const other = characters.find(c => c !== char);
-          if (other) { const dx=other.position.x-char.position.x, dz=other.position.z-char.position.z; char.rotation.y=Math.atan2(dx,dz)*0.42; }
-          const lineTime=elapsed-active.start;
-          const audioDuration=timings?.scenes[timeline.indexOf(active)]?.audioDuration ?? active.duration;
-          char.userData.mouth.scale.y = isSpeaking && lineTime < audioDuration ? 1 + Math.abs(Math.sin(now*.018))*5 : 1;
-          const phase = t + idx * 1.7;
-          char.position.y = char.userData.baseY + (isSpeaking ? Math.abs(Math.sin(phase * 1.8)) * 0.05 : Math.sin(phase * 0.5) * 0.01);
-          char.userData.headGroup.rotation.x = isSpeaking ? Math.sin(phase * 2.4) * 0.12 : 0;
-          char.userData.headGroup.rotation.y = isSpeaking ? Math.sin(phase * 1.1) * 0.1 : 0;
-          char.userData.leftArm.rotation.x = isSpeaking ? -0.4 + Math.sin(phase * 2.2) * 0.35 : Math.sin(phase * 0.5) * 0.06;
-          char.userData.rightArm.rotation.x = isSpeaking ? -0.45 + Math.cos(phase * 2.2) * 0.35 : -Math.sin(phase * 0.5) * 0.06;
-        });
-
         renderer.render(scene, camera);
       }
 
       requestAnimationFrame(animate);
     }
 
-    init();
+    init().catch(error => { console.error('Gagal menginisialisasi adegan:', error); document.getElementById('subtitle-box').textContent = 'Gagal memuat model atau adegan.'; });
   </script>
 </body>
 </html>
