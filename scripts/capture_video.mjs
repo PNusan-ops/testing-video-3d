@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { spawnSync } from 'node:child_process';
 
 const STORY_PATH = process.env.STORY_PATH || 'story.json';
 const SCENE_URL = process.env.SCENE_URL || 'http://127.0.0.1:4173';
@@ -12,6 +13,13 @@ const DURATION_MS = Number.parseInt(process.env.DURATION_MS || '0', 10);
 
 function getDurationMs() {
   if (DURATION_MS > 0) return DURATION_MS;
+  const timingPath = process.env.TIMING_PATH || 'build/timing.json';
+  if (fs.existsSync(timingPath)) {
+    const timing = JSON.parse(fs.readFileSync(timingPath, 'utf8'));
+    const story = JSON.parse(fs.readFileSync(STORY_PATH, 'utf8'));
+    if (timing.scenes.length !== story.scenes.length || timing.scenes.some((t, i) => t.id !== story.scenes[i].id || t.speaker !== story.scenes[i].speaker || t.text !== (story.scenes[i].dialogue || story.scenes[i].subtitle || story.scenes[i].narration))) throw new Error('Timing manifest is stale; regenerate dialogue audio.');
+    return Math.ceil(timing.duration * 1000);
+  }
   if (fs.existsSync(STORY_PATH)) {
     const story = JSON.parse(fs.readFileSync(STORY_PATH, 'utf8'));
     if (typeof story.durationSeconds === 'number' && story.durationSeconds > 0) {
@@ -50,16 +58,16 @@ async function main() {
       },
     });
 
+    const recordingStarted = Date.now();
     const page = await context.newPage();
     page.on('pageerror', (err) => console.error('[Three.js pageerror]', err.message));
 
     console.log(`Navigating to ${SCENE_URL} (${WIDTH}x${HEIGHT})...`);
     await page.goto(SCENE_URL, { waitUntil: 'networkidle', timeout: 30000 });
 
-    // Wait briefly if the scene exposes a readiness flag
-    await page
-      .waitForFunction(() => window.__SCENE_READY__ === true, { timeout: 5000 })
-      .catch(() => {});
+    await page.waitForFunction(() => window.__SCENE_READY__ === true, { timeout: 30000 });
+    const offsetSeconds = (Date.now() - recordingStarted) / 1000;
+    await page.evaluate(() => window.__START_SCENE__());
 
     console.log(`Recording Three.js scene for ${(durationMs / 1000).toFixed(2)}s...`);
     await page.waitForTimeout(durationMs);
@@ -72,7 +80,9 @@ async function main() {
     }
 
     const recordedPath = await video.path();
-    fs.copyFileSync(recordedPath, OUTPUT_WEBM);
+    const trim = spawnSync('ffmpeg', ['-y', '-ss', String(offsetSeconds), '-i', recordedPath,
+      '-t', String(durationMs / 1000), '-an', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '6', OUTPUT_WEBM], { stdio: 'inherit' });
+    if (trim.error || trim.status !== 0) throw trim.error || new Error('Could not trim the recording');
     console.log(`Saved raw video to ${OUTPUT_WEBM}`);
   } finally {
     await browser.close();

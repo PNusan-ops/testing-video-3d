@@ -90,7 +90,7 @@ if [[ ! -f "story.json" ]]; then
 fi
 python3 -c 'import json; json.load(open("story.json", encoding="utf-8"))'
 
-if command -v qoder >/dev/null 2>&1; then
+if [[ "${UPDATE_SCENE_WITH_QODER:-0}" == "1" ]] && command -v qoder >/dev/null 2>&1; then
   echo "=== [2/5] Updating Three.js scene with qoder ==="
   QODER_PROMPT=$(cat <<'EOF'
 Baca story.json di root workspace lalu perbarui atau buat scene Three.js (index.html) berasio 9:16 yang menampilkan 2 karakter 3D sederhana, latar lingkungan perumahan Indonesia, kamera dinamis per adegan, dan subtitle dari story.json selama durationSeconds.
@@ -144,7 +144,6 @@ SCENE_URL="http://127.0.0.1:${PORT}" \
 OUTPUT_WEBM="build/raw_video.webm" \
 VIDEO_WIDTH="$WIDTH" \
 VIDEO_HEIGHT="$HEIGHT" \
-DURATION_MS="$DURATION_MS" \
 node scripts/capture_video.mjs
 
 echo "=== [5/5] Rendering final MP4 with ffmpeg ==="

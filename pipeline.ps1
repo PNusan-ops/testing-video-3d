@@ -91,7 +91,7 @@ if (-not (Test-Path "story.json")) {
 $null = Get-Content "story.json" -Raw | ConvertFrom-Json
 
 $hasQoder = [bool](Get-Command "qoder" -ErrorAction SilentlyContinue)
-if ($hasQoder) {
+if ($hasQoder -and $env:UPDATE_SCENE_WITH_QODER -eq "1") {
     Write-Host "=== [2/5] Updating Three.js scene with qoder ===" -ForegroundColor Cyan
     $qoderPrompt = @"
 Baca story.json di root workspace lalu perbarui atau buat scene Three.js (index.html) berasio 9:16 yang menampilkan 2 karakter 3D sederhana, latar lingkungan perumahan Indonesia, kamera dinamis per adegan, dan subtitle dari story.json selama durationSeconds.
@@ -149,7 +149,7 @@ try {
     $env:OUTPUT_WEBM = "build/raw_video.webm"
     $env:VIDEO_WIDTH = "$Width"
     $env:VIDEO_HEIGHT = "$Height"
-    $env:DURATION_MS = "$durationMs"
+    Remove-Item Env:DURATION_MS -ErrorAction SilentlyContinue
 
     & node "scripts/capture_video.mjs"
     Assert-LastExitCode "Playwright capture"

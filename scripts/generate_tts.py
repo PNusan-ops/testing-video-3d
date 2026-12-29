@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Generate narration audio (MP3) and subtitles (VTT) from story.json using edge-tts."""
-
+"""Generate speaker-specific dialogue, a synchronized timeline and combined audio."""
 import argparse
 import json
 import subprocess
@@ -8,76 +7,63 @@ import sys
 from pathlib import Path
 
 
-def extract_narration(story: dict) -> str:
-    """Extract full narration text from story.json."""
-    if isinstance(story.get("narration"), str) and story["narration"].strip():
-        return story["narration"].strip()
-
-    scenes = story.get("scenes", [])
-    parts = [
-        scene["narration"].strip()
-        for scene in scenes
-        if isinstance(scene, dict) and isinstance(scene.get("narration"), str) and scene["narration"].strip()
-    ]
-    return " ".join(parts)
+def run(cmd):
+    subprocess.run(cmd, check=True)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate TTS audio and VTT subtitles from story.json")
-    parser.add_argument("--story", default="story.json", help="Path to story.json")
-    parser.add_argument("--audio", default="build/narration.mp3", help="Output MP3 path")
-    parser.add_argument("--subtitles", default="build/subtitles.vtt", help="Output VTT path")
-    parser.add_argument("--default-voice", default="id-ID-ArdiNeural", help="Fallback edge-tts voice")
+def stamp(seconds):
+    ms = round(seconds * 1000)
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--story", default="story.json")
+    parser.add_argument("--audio", default="build/narration.mp3")
+    parser.add_argument("--subtitles", default="build/subtitles.vtt")
+    parser.add_argument("--default-voice", default="id-ID-ArdiNeural")
     args = parser.parse_args()
-
-    story_path = Path(args.story)
-    if not story_path.exists():
-        print(f"Error: {story_path} not found", file=sys.stderr)
-        return 1
-
-    story = json.loads(story_path.read_text(encoding="utf-8"))
-    text = extract_narration(story)
-    if not text:
-        print("Error: No narration text found in story.json", file=sys.stderr)
-        return 1
-
-    voice = story.get("voice") or args.default_voice
-    audio_path = Path(args.audio)
-    subtitles_path = Path(args.subtitles)
-    audio_path.parent.mkdir(parents=True, exist_ok=True)
-    subtitles_path.parent.mkdir(parents=True, exist_ok=True)
-
-    cmd = [
-        sys.executable,
-        "-m",
-        "edge_tts",
-        "--voice",
-        voice,
-        "--text",
-        text,
-        "--write-media",
-        str(audio_path),
-        "--write-subtitles",
-        str(subtitles_path),
-    ]
-    print(f"Running edge-tts (voice={voice})...")
-    result = subprocess.run(cmd, check=False)
-    if result.returncode != 0:
-        # Fallback to edge-tts binary directly if module invocation failed
-        fallback_cmd = [
-            "edge-tts",
-            "--voice",
-            voice,
-            "--text",
-            text,
-            "--write-media",
-            str(audio_path),
-            "--write-subtitles",
-            str(subtitles_path),
-        ]
-        result = subprocess.run(fallback_cmd, check=False)
-    return result.returncode
+    story = json.loads(Path(args.story).read_text(encoding="utf-8"))
+    scenes = story.get("scenes", [])
+    if not scenes:
+        raise ValueError("story.json must contain scenes")
+    characters = {c["id"]: c for c in story.get("characters", [])}
+    audio = Path(args.audio)
+    audio.parent.mkdir(parents=True, exist_ok=True)
+    Path(args.subtitles).parent.mkdir(parents=True, exist_ok=True)
+    scene_dir = audio.parent / "scenes"
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"scenes": [], "duration": 0}
+    cues = ["WEBVTT\n"]
+    inputs, filters = [], []
+    for i, scene in enumerate(scenes):
+        text = (scene.get("dialogue") or scene.get("subtitle") or scene.get("narration") or "").strip()
+        if not text:
+            raise ValueError(f"Scene {i + 1} has no dialogue")
+        character = characters.get(scene.get("speaker"), {})
+        identity = " ".join(str(x) for x in (character.get("gender", ""), character.get("name", ""), scene.get("speaker", ""), scene.get("speakerName", ""))).lower()
+        female = any(x in identity for x in ("female", "wanita", "perempuan", "ibu", "bu ", "mbak", "rina")) and "male" != identity.strip()
+        voice = character.get("voice") or ("id-ID-GadisNeural" if female else args.default_voice)
+        clip = scene_dir / f"scene_{i + 1:03}.mp3"
+        print(f"Scene {i + 1}: {scene.get('speaker')} / {voice}", flush=True)
+        run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text, "--write-media", str(clip)])
+        decoded = clip.with_suffix(".wav")
+        run(["ffmpeg", "-y", "-i", str(clip), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(decoded)])
+        duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(decoded)], text=True).strip())
+        # A short pause gives each line room to finish before the next cut.
+        scene_duration = duration + 0.35
+        start = manifest["duration"]
+        manifest["scenes"].append({"id": scene.get("id"), "speaker": scene.get("speaker"), "text": text, "voice": voice, "audioDuration": duration, "duration": scene_duration, "start": start})
+        manifest["duration"] += scene_duration
+        cues.append(f"{stamp(start)} --> {stamp(start + duration)}\n{text}\n")
+        inputs.extend(["-i", str(decoded)])
+        filters.append(f"[{i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.35[a{i}]")
+    filters.append("".join(f"[a{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=0:a=1[out]")
+    run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "libmp3lame", "-q:a", "2", str(audio)])
+    Path(args.subtitles).write_text("\n".join(cues), encoding="utf-8")
+    (audio.parent / "timing.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Saved {audio} and timing manifest ({manifest['duration']:.2f}s)")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
