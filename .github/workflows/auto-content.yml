@@ -1,0 +1,85 @@
+name: Auto Content 3D Video Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Tema cerita untuk generate story.json"
+        required: false
+        default: "Cerita drama pendek viral konflik tetangga di Indonesia"
+      voice:
+        description: "Voice edge-tts yang digunakan"
+        required: false
+        default: "id-ID-ArdiNeural"
+  schedule:
+    - cron: "0 1 * * *"
+
+jobs:
+  generate-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      TOPIC: ${{ inputs.topic || 'Cerita drama pendek viral konflik tetangga di Indonesia' }}
+      TTS_VOICE: ${{ inputs.voice || 'id-ID-ArdiNeural' }}
+      VIDEO_WIDTH: "720"
+      VIDEO_HEIGHT: "1280"
+      AGY_MODEL: gemini-helium-high
+      AGY_API_KEY: ${{ secrets.AGY_API_KEY }}
+      QODER_API_KEY: ${{ secrets.QODER_API_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system & Python dependencies (ffmpeg, edge-tts)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install --no-cache-dir edge-tts
+
+      - name: Install Playwright & Chromium
+        run: |
+          if [ ! -f package.json ]; then
+            npm init -y
+          fi
+          npm install --no-save playwright
+          npx playwright install chromium --with-deps
+
+      - name: Check agy and qoder CLI availability (with repo fallback)
+        run: |
+          if ! command -v agy >/dev/null 2>&1; then
+            echo "::notice::'agy' CLI not found; falling back to existing story.json in repo."
+            test -f story.json || { echo "Error: story.json fallback not found in repo." >&2; exit 1; }
+          fi
+          if ! command -v qoder >/dev/null 2>&1; then
+            echo "::notice::'qoder' CLI not found; falling back to existing index.html in repo."
+            test -f index.html || { echo "Error: index.html fallback not found in repo." >&2; exit 1; }
+          fi
+
+      - name: Run automated 3D video pipeline
+        run: |
+          chmod +x pipeline.sh
+          ./pipeline.sh "$TOPIC"
+
+      - name: Upload rendered video & metadata
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: auto-content-video
+          path: |
+            output/final_video.mp4
+            story.json
+            build/subtitles.vtt
+          if-no-files-found: warn
+          retention-days: 14

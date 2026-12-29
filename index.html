@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drama Tetangga 3D - Shorts 9:16</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b0f19;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 9:16 portrait stage that fills 9:16 viewports completely and centers cleanly on wider screens */
+    #stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      overflow: hidden;
+      background: #87ceeb;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #top-badge {
+      position: absolute;
+      top: 4.5%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.72);
+      color: #f8fafc;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: clamp(11px, 2.6vw, 15px);
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      white-space: nowrap;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+    }
+
+    #subtitle-wrap {
+      position: absolute;
+      left: 6%;
+      right: 6%;
+      bottom: 9%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    #speaker-tag {
+      background: #facc15;
+      color: #0f172a;
+      font-size: clamp(11px, 2.7vw, 15px);
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+
+    #subtitle-box {
+      width: 100%;
+      background: rgba(10, 15, 28, 0.8);
+      color: #ffffff;
+      padding: 12px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      text-align: center;
+      font-size: clamp(14px, 3.6vw, 22px);
+      font-weight: 700;
+      line-height: 1.35;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(6px);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="scene-canvas"></canvas>
+    <div id="top-badge">DRAMA TETANGGA</div>
+    <div id="subtitle-wrap">
+      <div id="speaker-tag">Narasi</div>
+      <div id="subtitle-box">Memuat cerita...</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const FALLBACK_STORY = {
+      title: 'Drama Tetangga: Parkir Depan Pagar',
+      durationSeconds: 24,
+      characters: [
+        {
+          id: 'pak_joko',
+          name: 'Pak Joko',
+          shirtColor: '#2563eb',
+          pantsColor: '#1e293b',
+          skinColor: '#d99b72',
+          hairColor: '#1f2937',
+          position: [-1.25, 0, 0.35]
+        },
+        {
+          id: 'ibu_rina',
+          name: 'Ibu Rina',
+          shirtColor: '#e11d48',
+          pantsColor: '#334155',
+          skinColor: '#e3ab86',
+          hairColor: '#7c2d12',
+          position: [1.25, 0, 0.35]
+        }
+      ],
+      scenes: [
+        {
+          id: 1,
+          duration: 6,
+          speaker: 'pak_joko',
+          speakerName: 'Pak Joko',
+          subtitle: 'Bu Rina, tolong motornya digeser! Pagar nggak bisa dibuka!',
+          camera: { from: [0, 2.4, 7.5], to: [-0.8, 1.9, 4.6], lookAt: [-0.4, 1.2, 0.3] },
+          lighting: { background: '#87ceeb', ambient: '#fff4e0', sunIntensity: 1.4 }
+        },
+        {
+          id: 2,
+          duration: 6,
+          speaker: 'ibu_rina',
+          speakerName: 'Ibu Rina',
+          subtitle: 'Sabar kenapa sih, Pak? Cuma nitip lima menit nunggu paket COD!',
+          camera: { from: [-0.8, 1.9, 4.6], to: [1.3, 1.85, 4.2], lookAt: [0.9, 1.25, 0.35] },
+          lighting: { background: '#8ecae6', ambient: '#ffe8cc', sunIntensity: 1.5 }
+        }
+      ]
+    };
+
+    async function loadStory() {
+      try {
+        const res = await fetch('./story.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        console.warn('Gagal memuat story.json, menggunakan fallback:', err);
+        return FALLBACK_STORY;
+      }
+    }
+
+    function buildCharacter(cfg, index) {
+      const group = new THREE.Group();
+      const skinMat = new THREE.MeshStandardMaterial({ color: cfg.skinColor || '#d99b72', roughness: 0.7 });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: cfg.shirtColor || (index === 0 ? '#2563eb' : '#e11d48'), roughness: 0.65 });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: cfg.pantsColor || '#1e293b', roughness: 0.8 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: cfg.hairColor || '#1f2937', roughness: 0.85 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: '#111827' });
+
+      // Legs
+      const legGeo = new THREE.CylinderGeometry(0.11, 0.1, 0.72, 12);
+      const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+      leftLeg.position.set(-0.14, 0.36, 0);
+      leftLeg.castShadow = true;
+      const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+      rightLeg.position.set(0.14, 0.36, 0);
+      rightLeg.castShadow = true;
+      group.add(leftLeg, rightLeg);
+
+      // Torso
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.68, 0.3), shirtMat);
+      torso.position.y = 1.06;
+      torso.castShadow = true;
+      group.add(torso);
+
+      // Arms (pivoted at shoulder)
+      const armGeo = new THREE.CylinderGeometry(0.08, 0.075, 0.56, 10);
+      armGeo.translate(0, -0.24, 0);
+
+      const leftArm = new THREE.Mesh(armGeo, shirtMat);
+      leftArm.position.set(-0.34, 1.34, 0);
+      leftArm.castShadow = true;
+
+      const rightArm = new THREE.Mesh(armGeo, shirtMat);
+      rightArm.position.set(0.34, 1.34, 0);
+      rightArm.castShadow = true;
+      group.add(leftArm, rightArm);
+
+      // Head
+      const headGroup = new THREE.Group();
+      headGroup.position.y = 1.66;
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), skinMat);
+      head.castShadow = true;
+      headGroup.add(head);
+
+      const hair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.255, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        hairMat
+      );
+      hair.position.y = 0.03;
+      headGroup.add(hair);
+
+      const eyeGeo = new THREE.SphereGeometry(0.028, 8, 8);
+      const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+      leftEye.position.set(-0.085, 0.03, 0.22);
+      const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+      rightEye.position.set(0.085, 0.03, 0.22);
+      headGroup.add(leftEye, rightEye);
+
+      group.add(headGroup);
+
+      const pos = cfg.position || (index === 0 ? [-1.25, 0, 0.35] : [1.25, 0, 0.35]);
+      group.position.set(pos[0], pos[1], pos[2]);
+      group.rotation.y = index === 0 ? Math.PI * 0.35 : -Math.PI * 0.35;
+
+      group.userData = {
+        id: cfg.id || `char_${index}`,
+        baseY: pos[1],
+        headGroup,
+        leftArm,
+        rightArm
+      };
+
+      return group;
+    }
+
+    function buildNeighborhood(scene) {
+      // Road & ground
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(36, 36),
+        new THREE.MeshStandardMaterial({ color: '#4d7c0f', roughness: 0.95 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const road = new THREE.Mesh(
+        new THREE.BoxGeometry(18, 0.04, 4.4),
+        new THREE.MeshStandardMaterial({ color: '#374151', roughness: 0.9 })
+      );
+      road.position.set(0, 0.02, 0.6);
+      road.receiveShadow = true;
+      scene.add(road);
+
+      // Houses in the background
+      const houseColors = ['#fef3c7', '#e0f2fe'];
+      const roofColors = ['#b45309', '#991b1b'];
+      [-3.4, 3.4].forEach((x, idx) => {
+        const house = new THREE.Group();
+        const wall = new THREE.Mesh(
+          new THREE.BoxGeometry(3.8, 2.5, 2.8),
+          new THREE.MeshStandardMaterial({ color: houseColors[idx], roughness: 0.85 })
+        );
+        wall.position.y = 1.25;
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        house.add(wall);
+
+        const roof = new THREE.Mesh(
+          new THREE.ConeGeometry(2.8, 1.3, 4),
+          new THREE.MeshStandardMaterial({ color: roofColors[idx], roughness: 0.8 })
+        );
+        roof.position.y = 3.1;
+        roof.rotation.y = Math.PI / 4;
+        roof.castShadow = true;
+        house.add(roof);
+
+        const door = new THREE.Mesh(
+          new THREE.BoxGeometry(0.75, 1.5, 0.08),
+          new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.75 })
+        );
+        door.position.set(0, 0.75, 1.41);
+        house.add(door);
+
+        house.position.set(x, 0, -3.4);
+        scene.add(house);
+      });
+
+      // Fence along the yard
+      const fenceMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.7 });
+      for (let x = -5.5; x <= 5.5; x += 1.1) {
+        if (Math.abs(x) < 1.2) continue;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), fenceMat);
+        post.position.set(x, 0.475, -1.65);
+        post.castShadow = true;
+        scene.add(post);
+      }
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.1, 0.08), fenceMat);
+      rail.position.set(0, 0.75, -1.65);
+      scene.add(rail);
+
+      // Simple parked scooter prop between the two yards
+      const scooter = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.45, 1.25),
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 })
+      );
+      body.position.y = 0.48;
+      body.castShadow = true;
+      scooter.add(body);
+
+      const wheelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 14);
+      wheelGeo.rotateZ(Math.PI / 2);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.85 });
+      const frontWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      frontWheel.position.set(0, 0.22, 0.48);
+      const backWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      backWheel.position.set(0, 0.22, -0.48);
+      scooter.add(frontWheel, backWheel);
+
+      scooter.position.set(0, 0.04, -0.35);
+      scooter.rotation.y = 0.35;
+      scene.add(scooter);
+
+      // Potted plants
+      const potMat = new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.85 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.8 });
+      [-2.5, 2.5].forEach((x) => {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.36, 12), potMat);
+        pot.position.set(x, 0.18, -1.2);
+        pot.castShadow = true;
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36), leafMat);
+        bush.position.set(x, 0.56, -1.2);
+        bush.castShadow = true;
+        scene.add(pot, bush);
+      });
+    }
+
+    async function init() {
+      const story = await loadStory();
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('scene-canvas');
+      const topBadge = document.getElementById('top-badge');
+      const speakerTag = document.getElementById('speaker-tag');
+      const subtitleBox = document.getElementById('subtitle-box');
+
+      topBadge.textContent = story.title || 'Drama Tetangga';
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#87ceeb');
+      scene.fog = new THREE.Fog('#87ceeb', 14, 32);
+
+      const camera = new THREE.PerspectiveCamera(44, 9 / 16, 0.1, 100);
+      camera.position.set(0, 2.4, 7.5);
+
+      const ambientLight = new THREE.AmbientLight('#fff4e0', 0.85);
+      scene.add(ambientLight);
+
+      const sunLight = new THREE.DirectionalLight('#ffffff', 1.4);
+      sunLight.position.set(6, 10, 6);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(1024, 1024);
+      scene.add(sunLight);
+
+      buildNeighborhood(scene);
+
+      const charConfigs = Array.isArray(story.characters) && story.characters.length >= 2
+        ? story.characters.slice(0, 2)
+        : FALLBACK_STORY.characters;
+
+      const characters = charConfigs.map((cfg, idx) => {
+        const mesh = buildCharacter(cfg, idx);
+        scene.add(mesh);
+        return mesh;
+      });
+
+      const scenes = Array.isArray(story.scenes) && story.scenes.length > 0
+        ? story.scenes
+        : FALLBACK_STORY.scenes;
+
+      let timeline = [];
+      let totalDuration = 0;
+      for (const s of scenes) {
+        const dur = Number(s.duration) > 0 ? Number(s.duration) : 5;
+        timeline.push({ ...s, start: totalDuration, end: totalDuration + dur, duration: dur });
+        totalDuration += dur;
+      }
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        const w = Math.max(1, Math.floor(rect.width));
+        const h = Math.max(1, Math.floor(rect.height));
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      const camFrom = new THREE.Vector3();
+      const camTo = new THREE.Vector3();
+      const camTarget = new THREE.Vector3();
+      const bgTarget = new THREE.Color();
+      const ambTarget = new THREE.Color();
+
+      const startTime = performance.now();
+      window.__SCENE_READY__ = true;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+
+        const elapsed = ((now - startTime) / 1000) % totalDuration;
+        const active = timeline.find((s) => elapsed >= s.start && elapsed < s.end) || timeline[timeline.length - 1];
+        const progress = Math.min(1, Math.max(0, (elapsed - active.start) / active.duration));
+        const eased = progress * progress * (3 - 2 * progress);
+
+        // Subtitle & speaker UI
+        speakerTag.textContent = active.speakerName || active.speaker || 'Narasi';
+        subtitleBox.textContent = active.subtitle || active.narration || '';
+
+        // Dynamic camera interpolation
+        const fromArr = active.camera?.from || [0, 2.3, 7.2];
+        const toArr = active.camera?.to || [0, 2.0, 5.2];
+        const lookArr = active.camera?.lookAt || [0, 1.2, 0.3];
+
+        camFrom.set(fromArr[0], fromArr[1], fromArr[2]);
+        camTo.set(toArr[0], toArr[1], toArr[2]);
+        camTarget.lerpVectors(camFrom, camTo, eased);
+        camTarget.x += Math.sin(now * 0.0012) * 0.05;
+        camTarget.y += Math.cos(now * 0.0015) * 0.03;
+
+        camera.position.lerp(camTarget, 0.12);
+        camera.lookAt(lookArr[0], lookArr[1], lookArr[2]);
+
+        // Lighting transitions
+        if (active.lighting?.background) {
+          bgTarget.set(active.lighting.background);
+          scene.background.lerp(bgTarget, 0.05);
+          scene.fog.color.copy(scene.background);
+        }
+        if (active.lighting?.ambient) {
+          ambTarget.set(active.lighting.ambient);
+          ambientLight.color.lerp(ambTarget, 0.05);
+        }
+
+        // Character idle & speaking animations
+        const t = now * 0.005;
+        characters.forEach((char, idx) => {
+          const isSpeaking = active.speaker === char.userData.id;
+          const phase = t + idx * 1.7;
+          char.position.y = char.userData.baseY + (isSpeaking ? Math.abs(Math.sin(phase * 1.8)) * 0.05 : Math.sin(phase * 0.5) * 0.01);
+          char.userData.headGroup.rotation.x = isSpeaking ? Math.sin(phase * 2.4) * 0.12 : 0;
+          char.userData.headGroup.rotation.y = isSpeaking ? Math.sin(phase * 1.1) * 0.1 : 0;
+          char.userData.leftArm.rotation.x = isSpeaking ? -0.4 + Math.sin(phase * 2.2) * 0.35 : Math.sin(phase * 0.5) * 0.06;
+          char.userData.rightArm.rotation.x = isSpeaking ? -0.45 + Math.cos(phase * 2.2) * 0.35 : -Math.sin(phase * 0.5) * 0.06;
+        });
+
+        renderer.render(scene, camera);
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    init();
+  </script>
+</body>
+</html>
