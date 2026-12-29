@@ -2,8 +2,10 @@
 """Generate speaker-specific dialogue, a synchronized timeline and combined audio."""
 import argparse
 import json
+import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -14,6 +16,22 @@ def run(cmd):
 def stamp(seconds):
     ms = round(seconds * 1000)
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+
+def generate_clip(text, voice, clip):
+    for attempt in range(1, 6):
+        try:
+            run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text, "--write-media", str(clip)])
+            return
+        except subprocess.CalledProcessError as exc:
+            print(f"edge_tts attempt {attempt}/5 failed: {exc}", file=sys.stderr, flush=True)
+            if attempt < 5:
+                time.sleep(random.uniform(2, 4))
+
+    print("edge_tts failed after 5 attempts; falling back to gTTS (id)", file=sys.stderr, flush=True)
+    from gtts import gTTS
+
+    gTTS(text=text, lang="id").save(str(clip))
 
 
 def main():
@@ -37,6 +55,8 @@ def main():
     cues = ["WEBVTT\n"]
     inputs, filters = [], []
     for i, scene in enumerate(scenes):
+        if i:
+            time.sleep(1.5)
         text = (scene.get("dialogue") or scene.get("subtitle") or scene.get("narration") or "").strip()
         if not text:
             raise ValueError(f"Scene {i + 1} has no dialogue")
@@ -46,7 +66,7 @@ def main():
         voice = character.get("voice") or ("id-ID-GadisNeural" if female else args.default_voice)
         clip = scene_dir / f"scene_{i + 1:03}.mp3"
         print(f"Scene {i + 1}: {scene.get('speaker')} / {voice}", flush=True)
-        run([sys.executable, "-m", "edge_tts", "--voice", voice, "--text", text, "--write-media", str(clip)])
+        generate_clip(text, voice, clip)
         decoded = clip.with_suffix(".wav")
         run(["ffmpeg", "-y", "-i", str(clip), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(decoded)])
         duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(decoded)], text=True).strip())
